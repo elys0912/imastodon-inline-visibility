@@ -10,6 +10,15 @@ imastodon.net（Mastodon 5 系）の投稿欄で、公開範囲のメニュー�
 2. [imastodon-inline-visibility.user.js（最新のリリース）](https://github.com/elys0912/imastodon-inline-visibility/releases/latest/download/imastodon-inline-visibility.user.js) を開く
 3. Tampermonkey のインストール画面が出るので「インストール」
 
+### Firefox アドオンとして入れる
+
+4.0.0 から、Tampermonkey なしで使える Firefox アドオン版もあります（Firefox 140 以降）。
+
+1. [最新のリリース](https://github.com/elys0912/imastodon-inline-visibility/releases/latest)の添付ファイルから `imastodon-inline-visibility-X.Y.Z.xpi` を開く
+2. Firefox の確認が出るので「追加」
+
+新しい版は自動で更新されます。ユーザースクリプト版と両方を入れると同じ処理が 2 回動くので、どちらか一方だけを入れてください。
+
 ### 3.1.0 以前を入れている方へ
 
 3.2.0 から、配布元を main ブランチから [Releases](https://github.com/elys0912/imastodon-inline-visibility/releases) に変えました。3.2.0 への自動更新で、更新の確認先も Releases に切り替わります。
@@ -47,11 +56,23 @@ node --check imastodon-inline-visibility.user.js   # 構文の検査
 node --test                                         # 判定のテスト（test/）。依存パッケージなし
 ```
 
-配布は Releases の添付ファイル。`@updateURL` と `@downloadURL` は `releases/latest/download/imastodon-inline-visibility.user.js`（最新のリリースの添付）を指す。版を出す手順：
+配布は Releases の添付ファイル。`@updateURL` と `@downloadURL` は `releases/latest/download/imastodon-inline-visibility.user.js`（最新のリリースの添付）を指す。
 
-1. `@version` と CHANGELOG.md を上げ、上の 2 つを通して PR でマージする
+Firefox アドオン版は、同じ .user.js を content script としてページの JavaScript と同じ世界（`"world": "MAIN"`）で動かす。AMO の unlisted で署名し、.xpi を Releases に添付する。アドオンの更新の確認先（`update_url`）は main の `addon/updates.json` で、各版の .xpi の URL が載っている。
+
+```sh
+node scripts/build-addon.mjs                                  # dist/addon/ に組み立てる
+npx web-ext lint --self-hosted --source-dir dist/addon        # アドオンの検査（自分で配るので --self-hosted）
+```
+
+組み立ては、`@version`・`addon/manifest.json` の version・`addon/updates.json` の最新の version がそろっていないと止まる。手元で試すときは、Firefox の `about:debugging` で `dist/addon/manifest.json` を一時的に読み込む。
+
+版を出す手順：
+
+1. `@version`、CHANGELOG.md、`addon/manifest.json` の version を上げ、`addon/updates.json` に新しい版（.xpi は `releases/download/vX.Y.Z/imastodon-inline-visibility-X.Y.Z.xpi`）を足す。上の検査を通して PR を出す
 2. 実際の imastodon.net で動作を確かめる
-3. `gh release create vX.Y.Z imastodon-inline-visibility.user.js --title vX.Y.Z --notes-file <CHANGELOG の該当の節>` でリリースを作り、.user.js を添付する。添付した時点で全利用者への配布になる
+3. PR のブランチで組み立て、`npx web-ext sign --source-dir dist/addon --channel unlisted` で署名を受ける（AMO の API キーが要る）
+4. PR をマージし、`gh release create vX.Y.Z imastodon-inline-visibility.user.js imastodon-inline-visibility-X.Y.Z.xpi --title vX.Y.Z --notes-file <CHANGELOG の該当の節>` でリリースを作る。.xpi は署名済みのものを上の名前に変えて添付する。添付した時点で全利用者への配布になる。マージからリリースまでの間は、アドオンの更新の確認が失敗する（次の確認で取り直す）
 
 3.1.0 以前の利用者は、自動更新で main の 3.2.0 を受け取るまで main の raw を見ている。main の .user.js は消さない。
 

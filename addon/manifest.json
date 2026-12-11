@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "imastodon 公開範囲・引用ワンクリック切り替え",
+  "version": "4.0.0",
+  "description": "imastodon の投稿欄の公開範囲メニューと引用の設定メニューを、ワンクリックで切り替えられるアイコンボタン列に置き換えます（Mastodon 5+）",
+  "author": "elys0912",
+  "homepage_url": "https://github.com/elys0912/imastodon-inline-visibility",
+
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+
+  "content_scripts": [
+    {
+      "matches": ["https://imastodon.net/*"],
+      "js": ["imastodon-inline-visibility.user.js"],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "imastodon-inline-visibility@elys0912.github.io",
+      "strict_min_version": "140.0",
+      "update_url": "https://raw.githubusercontent.com/elys0912/imastodon-inline-visibility/main/addon/updates.json",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}
