@@ -21,7 +21,7 @@
   // title の文言は本家（Mastodon 5 系）の ja.json に合わせる。label は短さを優先した独自の名前
   const VISIBILITY = [
     { value: 'public', icon: 'public', label: '公開', title: '公開：Mastodon の内外を問わず誰でも' },
-    { value: 'unlisted', icon: 'quiet', label: '検索非表示（ひかえめ）', title: '公開（検索には表示しない）：おすすめのフィードにも適用されます' },
+    { value: 'unlisted', icon: 'quiet', label: '検索非表示', title: '検索非表示（ひかえめ）：公開（検索には表示しない）。おすすめのフィードにも適用されます' },
     { value: 'private', icon: 'lock', label: 'フォロワー', title: 'フォロワー（＋メンション先）' },
     { value: 'direct', icon: 'at', label: 'DM', title: 'DM（非公開メッセージ）：返信先を含むメンション先が閲覧できます。暗号化されません。' },
   ];
