@@ -4,35 +4,43 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { findVisibilityButton, hasAddedElement } = require('../imastodon-inline-visibility.user.js');
+const { findVisibilityMenu, hasAddedElement } = require('../imastodon-inline-visibility.user.js');
 
-// findVisibilityButton が使う分だけを持つ、投稿欄のボタンの代わり。icon は中の svg の `icon-<id>`（無ければアイコン無し）
-function fakeButton(name, icon = null) {
+// findVisibilityMenu が使う分だけを持つ要素の代わり
+function fakeElement(tagName, className = '', children = []) {
   return {
-    name,
-    matches: (selector) => selector === 'button.dropdown-button',
-    // 選択子の区切り方（空白・改行）に左右されないよう、`svg.icon-<id>` の id だけを取り出して比べる
-    querySelector: (selector) => {
-      const icons = [...selector.matchAll(/svg\.icon-([\w-]+)/g)].map((match) => match[1]);
-      return icon && icons.includes(icon) ? {} : null;
-    },
+    tagName,
+    children,
+    firstElementChild: children[0] ?? null,
+    classList: { contains: (name) => className.split(' ').includes(name) },
   };
 }
 
-test('本家の公開範囲ボタンを、並び順ではなく中身（公開範囲のアイコン）で見つけ、無ければ手を出さない', () => {
-  // 言語のボタンも dropdown-button で、中に svg.icon-translate を持つ（language_dropdown.tsx）
-  const language = fakeButton('language', 'translate');
+// 実機（imastodon-20261212）のツールバーの形。左側のまとまりの中が公開範囲メニューの div とお気に入りタグのボタン、
+// その後ろに言語のボタンと設定ボタンが並ぶ
+function fakeToolbar(leftChildren) {
+  const left = fakeElement('DIV', '_feat_compose__flexGrowWrap', leftChildren);
+  const language = fakeElement('BUTTON', '_comp_button__base _comp_button__tonal');
+  const settings = fakeElement('BUTTON', '_comp_button__iconOnly _comp_button__base');
 
-  // 公開範囲の既定値は人によって違う（フォロワーのみが既定の人もいる）ので、4 種のどのアイコンでも見つける
-  for (const icon of ['globe', 'unlock', 'lock', 'at']) {
-    const visibility = fakeButton('visibility', icon);
-    assert.strictEqual(findVisibilityButton({ children: [visibility, language] }), visibility, icon);
-    // 言語のボタンが先に並んでも取り違えない
-    assert.strictEqual(findVisibilityButton({ children: [language, visibility] }), visibility, `${icon}（後ろ）`);
-  }
+  return fakeElement('DIV', '_feat_compose__toolbar', [left, language, settings]);
+}
 
-  // 本家のボタンが無ければ null（ボタン列を差し込まず、本家のままにする）
-  assert.strictEqual(findVisibilityButton({ children: [language] }), null);
+test('本家の公開範囲メニューを、ツールバーの左側のまとまりの先頭の div として見つける', () => {
+  const menu = fakeElement('DIV');
+  const favouriteTags = fakeElement('BUTTON', '_comp_button__base');
+
+  assert.strictEqual(findVisibilityMenu(fakeToolbar([menu, favouriteTags])), menu);
+});
+
+test('ツールバーの形が違えば見つけず、手を出さない', () => {
+  const favouriteTags = fakeElement('BUTTON', '_comp_button__base');
+  const toolbarWithoutLeft = fakeElement('DIV', '_feat_compose__toolbar', [favouriteTags]);
+
+  assert.strictEqual(findVisibilityMenu(toolbarWithoutLeft), null, '左側のまとまりが無い');
+  assert.strictEqual(findVisibilityMenu(fakeToolbar([])), null, '左側のまとまりが空');
+  // 先頭がボタンなら、公開範囲メニューではない別の部品を隠すおそれがある
+  assert.strictEqual(findVisibilityMenu(fakeToolbar([favouriteTags])), null, '先頭が div でない');
 });
 
 test('要素が追加された変化のときだけ、投稿欄を探し直す', () => {

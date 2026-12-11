@@ -8,7 +8,7 @@
 // @supportURL   https://github.com/elys0912/imastodon-inline-visibility/issues
 // @downloadURL  https://github.com/elys0912/imastodon-inline-visibility/releases/latest/download/imastodon-inline-visibility.user.js
 // @updateURL    https://github.com/elys0912/imastodon-inline-visibility/releases/latest/download/imastodon-inline-visibility.user.js
-// @description  投稿欄の「公開範囲と引用」ダイアログを、ワンクリックで切り替えられるアイコンボタン列に置き換えます（Mastodon 4.5+）
+// @description  投稿欄の公開範囲メニューと引用の設定メニューを、ワンクリックで切り替えられるアイコンボタン列に置き換えます（Mastodon 5+）
 // @match        https://imastodon.net/*
 // @run-at       document-idle
 // @grant        none
@@ -18,21 +18,29 @@
   'use strict';
 
   // icon: ICON_PATHS のキー / label: 選択中だけ表示する短い名前 / title: ツールチップ
+  // title の文言は本家（Mastodon 5 系）の ja.json に合わせる。label は短さを優先した独自の名前
   const VISIBILITY = [
     { value: 'public', icon: 'public', label: '公開', title: '公開：Mastodon の内外を問わず誰でも' },
-    { value: 'unlisted', icon: 'quiet', label: 'ひかえめ', title: 'ひかえめな公開：検索・トレンド・公開タイムラインには表示しない' },
-    { value: 'private', icon: 'lock', label: 'フォロワー', title: 'フォロワーのみ' },
-    { value: 'direct', icon: 'at', label: '指定のみ', title: '指定された相手のみ：投稿内でメンションした相手のみ' },
+    { value: 'unlisted', icon: 'quiet', label: '検索非表示', title: '検索非表示（ひかえめ）：公開（検索には表示しない）。おすすめのフィードにも適用されます' },
+    { value: 'private', icon: 'lock', label: 'フォロワー', title: 'フォロワー（＋メンション先）' },
+    { value: 'direct', icon: 'at', label: 'DM', title: 'DM（非公開メッセージ）：返信先を含むメンション先が閲覧できます。暗号化されません。' },
   ];
   const QUOTE = [
-    { value: 'public', icon: 'quote', label: '誰でも', title: '引用：誰でも引用できる' },
-    { value: 'followers', icon: 'group', label: 'フォロワー', title: '引用：フォロワーだけが引用できる' },
-    { value: 'nobody', icon: 'quoteOff', label: '自分のみ', title: '引用：他の人は引用できない' },
+    { value: 'public', icon: 'quote', label: '誰でも', title: '引用できるユーザー：誰でも' },
+    { value: 'followers', icon: 'group', label: 'フォロワー', title: '引用できるユーザー：フォロワー' },
+    { value: 'nobody', icon: 'quoteOff', label: '自分のみ', title: '引用できるユーザー：自分のみ' },
   ];
 
-  // 本家の公開範囲ボタン（imas/mastodon の features/compose/components/visibility_button.tsx）が中に持つアイコン。
-  // Icon は `icon-${id}` を付け、公開範囲ごとに globe / unlock / lock / at のどれかになる
-  const VISIBILITY_ICON_SELECTOR = 'svg.icon-globe, svg.icon-unlock, svg.icon-lock, svg.icon-at';
+  // 本家（imas/mastodon）の投稿欄の CSS Modules の class 名。名前はハッシュではなく、置き場のディレクトリ名・ファイル名と
+  // 元の class 名から作られる（vite.config.mts の generateScopedName）。features/compose/styles.module.scss の
+  // root・toolbar・flexGrowWrap と、components/button/styles.module.scss の iconOnly に当たる。
+  // 本家がファイルを動かすと名前が変わり、投稿欄が見つからなくなる（ボタン列を出さず本家のままになる）
+  const COMPOSE_FORM_SELECTOR = 'form[role="dialog"]._feat_compose__root';
+  const TOOLBAR_CLASS = '_feat_compose__toolbar';
+  // ツールバーの左側のまとまり。先頭が公開範囲メニュー、その次がお気に入りタグ
+  const TOOLBAR_LEFT_CLASS = '_feat_compose__flexGrowWrap';
+  // ツールバーの中でアイコンだけのボタンは設定（歯車）ボタンだけ。中身は引用できるユーザーの選択だけ
+  const ICON_ONLY_BUTTON_CLASS = '_comp_button__iconOnly';
 
   // Node.ELEMENT_NODE の値。node のテストには Node が無いため値で持つ。
   // テストが使う hasAddedElement から参照するので、下の分岐より前で宣言する
@@ -57,17 +65,15 @@
 
   // node のテスト（test/）から読み込まれたときは、DOM に触れない判定の関数だけを渡す
   if (typeof document === 'undefined') {
-    module.exports = { VISIBILITY, QUOTE, groupStates, hasKnownValues, findVisibilityButton, needsRead, hasAddedElement, arrowStep };
+    module.exports = { VISIBILITY, QUOTE, groupStates, hasKnownValues, findVisibilityMenu, needsRead, hasAddedElement, arrowStep };
     return;
   }
 
   // ---- Redux store を React の内部から拾う ----
   let store = null;
   let unsubscribe = null;
-  // 状態を読めなくなったら true（以後は何もせず、本家のボタンに任せる）
+  // 状態を読めなくなったら true（以後は何もせず、本家のメニューに任せる）
   let stopped = false;
-  // inject で隠した本家のボタン。stop で位置関係に頼らずに戻すため記録する
-  const hiddenButtons = new Set();
 
   // 要素 el から React の fiber を親へたどり、props に Redux store を持つものを探す。見つからなければ null
   function locateStore(el) {
@@ -99,41 +105,44 @@
   // 差し込むボタン列の外枠のクラス。下の CSS の .tm-vis-wrap と合わせる
   const WRAP_CLASS = 'tm-vis-wrap';
 
-  // 枠と文字色は Mastodon 本体のボタンの .dropdown-button を借り、中のボタンは currentColor 基準で塗る。
-  // 本家のボタンは、ここの CSS（.tm-vis-wrap + button.dropdown-button）と、hideOriginalButton のインラインの style の
-  // 2 通りで隠す。addStyle の 2 つの方法がどちらも効かず、CSS が当たらないときでも隠れるようにするため
+  // ボタン列はツールバーの先頭に置き、1 段目をまるごと使う（本家のお気に入りタグと言語は 2 段目に回る）。
+  // 本家の公開範囲メニューと設定ボタンは、ボタン列があるツールバーの中だけ CSS で隠す。
+  // 設定ボタンは公開範囲が DM の間だけ消えて、戻ると作り直されるため、要素ごとの style ではなく CSS で隠す。
+  // ボタン列を外せば（stop）、本家のメニューは CSS が外れて元に戻る
+  // 色は本家の tonal ボタン（components/button/styles.module.scss）と同じ変数を使い、テーマに追従する。
+  // 選択中は、本家のメニューを開いたボタンと同じ反転色にする
   const style = document.createElement('style');
   style.textContent = `
-    .compose-form__dropdowns > .tm-vis-wrap { display: contents !important; }
-    .compose-form__dropdowns > .tm-vis-wrap + button.dropdown-button { display: none !important; }
+    .${TOOLBAR_CLASS} > .${WRAP_CLASS} { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: 8px; }
+    .${TOOLBAR_CLASS}:has(> .${WRAP_CLASS}) > .${TOOLBAR_LEFT_CLASS} > div:first-child,
+    .${TOOLBAR_CLASS}:has(> .${WRAP_CLASS}) > button.${ICON_ONLY_BUTTON_CLASS} { display: none !important; }
 
-    .tm-seg.dropdown-button {
+    .tm-seg {
       display: inline-flex; align-items: center; gap: 2px;
-      padding: 2px; overflow: visible; cursor: default;
+      height: 32px; box-sizing: border-box; padding: 2px; border-radius: 999px;
+      background: color-mix(in srgb, var(--color-text-primary, currentColor) 4%, transparent);
+      color: var(--color-text-primary, inherit);
     }
     .tm-seg.tm-disabled { opacity: .5; }
     .tm-seg > button {
       display: inline-flex; align-items: center; gap: 4px;
-      margin: 0; padding: 3px 6px; border: 0; border-radius: 4px;
+      height: 28px; margin: 0; padding: 0 6px; border: 0; border-radius: 999px;
       background: transparent; color: inherit;
-      font: inherit; font-size: 13px; line-height: normal; white-space: nowrap;
+      font: inherit; font-size: 14px; font-weight: 600; line-height: normal; white-space: nowrap;
       cursor: pointer;
     }
-    .tm-seg > button .icon { width: 16px; height: 16px; flex: 0 0 auto; }
+    .tm-seg > button .icon { width: 20px; height: 20px; flex: 0 0 auto; }
     .tm-seg > button .tm-label { display: none; }
-    .tm-seg > button:hover:not(:disabled) {
-      background: rgba(127, 127, 127, .15);
-      background: color-mix(in srgb, currentColor 12%, transparent);
-    }
+    .tm-seg > button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 10%, transparent); }
     .tm-seg > button[aria-checked="true"] {
-      background: rgba(127, 127, 127, .25);
-      background: color-mix(in srgb, currentColor 22%, transparent);
-      font-weight: 500;
+      padding: 0 10px 0 6px;
+      background: var(--color-bg-inverted, currentColor);
+      color: var(--color-text-inverted, Canvas);
     }
     .tm-seg > button[aria-checked="true"] .tm-label { display: inline; }
     .tm-seg > button:disabled { cursor: not-allowed; }
     .tm-seg > button:disabled:not([aria-checked="true"]) { opacity: .35; }
-    .tm-seg > button:focus-visible { outline: 2px solid currentColor; outline-offset: -1px; }
+    .tm-seg > button:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
   `;
   addStyle(style);
 
@@ -158,9 +167,10 @@
   function readState(state) {
     const compose = state.compose;
     const quotedId = compose.get(QUOTED_STATUS_ID_KEY);
+    // 本家は値が未設定（null）の間、既定値を表示する（features/compose/components/selectors.ts）
     return {
-      privacy: compose.get('privacy') || 'public',
-      quotePolicy: compose.get('quote_policy') || 'public',
+      privacy: compose.get('privacy') ?? compose.get('default_privacy'),
+      quotePolicy: compose.get('quote_policy') ?? compose.get('default_quote_policy'),
       isEditing: compose.get('id') != null,
       quotedId,
       quotedVis: quotedId ? state.statuses.getIn([quotedId, 'visibility']) : null,
@@ -201,7 +211,7 @@
   // ---- ボタン列の作成 ----
   function makeGroup(kind, ariaLabel, items, onPick) {
     const group = document.createElement('span');
-    group.className = 'dropdown-button tm-seg';
+    group.className = 'tm-seg';
     group.dataset.tmKind = kind;
     group.setAttribute('role', 'radiogroup');
     group.setAttribute('aria-label', ariaLabel);
@@ -249,21 +259,20 @@
     next.click();
   }
 
-  // 投稿欄のボタンの並び（.compose-form__dropdowns）から、本家の公開範囲ボタンを探す。
-  // 並び順ではなく中身（公開範囲のアイコン）で見分け、言語のボタンなど隣のボタンを取り違えない。見つからなければ null
-  function findVisibilityButton(dropdowns) {
-    for (const el of dropdowns.children) {
-      if (el.matches('button.dropdown-button') && el.querySelector(VISIBILITY_ICON_SELECTOR)) return el;
-    }
-    return null;
+  // ツールバーから、本家の公開範囲メニュー（features/compose/components/visibility.tsx の ComposeVisibility）を探す。
+  // 固有の class が無いので、ツールバーの左側のまとまりの先頭の div として特定する（隠す CSS も同じ位置を指す）。
+  // 形が違えば null
+  function findVisibilityMenu(toolbar) {
+    const left = [...toolbar.children].find((el) => el.classList.contains(TOOLBAR_LEFT_CLASS));
+    const menu = left?.firstElementChild;
+    return menu?.tagName === 'DIV' ? menu : null;
   }
 
   function inject(form) {
-    const dropdowns = form.querySelector('.compose-form__dropdowns');
-    if (!dropdowns || dropdowns.querySelector(`.${WRAP_CLASS}`)) return;
-    // 本家のボタンが見つからない（Mastodon の画面の作りが変わった等）ときは、手を出さず本家のままにする
-    const orig = findVisibilityButton(dropdowns);
-    if (!orig) {
+    const toolbar = form.querySelector(`:scope > .${TOOLBAR_CLASS}`);
+    if (!toolbar || toolbar.querySelector(`:scope > .${WRAP_CLASS}`)) return;
+    // 本家のメニューが見つからない（Mastodon の画面の作りが変わった等）ときは、手を出さず本家のままにする
+    if (!findVisibilityMenu(toolbar)) {
       warnNoButtonOnce();
       return;
     }
@@ -274,7 +283,7 @@
     }
 
     const wrap = buildWrap();
-    // 状態を反映できてから本家のボタンを隠す。反映できなければ本家のボタンのままにする
+    // 状態を反映できてからボタン列を置き、本家のメニューを隠す。反映できなければ本家のメニューのままにする
     try {
       sync(wrap, readState(store.getState()));
     } catch (e) {
@@ -282,18 +291,17 @@
       return;
     }
 
-    // 本家のボタンの直前に置く（CSS の `.tm-vis-wrap + button.dropdown-button` も、このボタンを指す）
-    dropdowns.insertBefore(wrap, orig);
-    hideOriginalButton(orig);
+    // 置いた時点で、CSS が本家の公開範囲メニューと設定ボタンを隠す
+    toolbar.prepend(wrap);
   }
 
-  // 本家のボタンが見つからなかったことを、コンソールに知らせたか（知らせるのは 1 回だけ）
+  // 本家のメニューが見つからなかったことを、コンソールに知らせたか（知らせるのは 1 回だけ）
   let warnedNoButton = false;
 
   function warnNoButtonOnce() {
     if (warnedNoButton) return;
     warnedNoButton = true;
-    console.warn('[tm-vis] 本家の公開範囲ボタンが見つからないため、ボタン列を出しません');
+    console.warn('[tm-vis] 本家の公開範囲メニューが見つからないため、ボタン列を出しません');
   }
 
   // 本家の Redux store が見つからなかったことを、コンソールに知らせたか（知らせるのは 1 回だけ）。
@@ -312,20 +320,11 @@
     wrap.append(
       makeGroup('vis', '公開範囲', VISIBILITY, (v) =>
         store.dispatch({ type: VISIBILITY_CHANGE_ACTION, payload: v, meta: { arg: v } })),
-      makeGroup('quote', '引用できる人', QUOTE, (v) =>
+      makeGroup('quote', '引用できるユーザー', QUOTE, (v) =>
         store.dispatch({ type: SET_QUOTE_POLICY_ACTION, payload: v })),
     );
 
     return wrap;
-  }
-
-  function hideOriginalButton(orig) {
-    orig.style.setProperty('display', 'none', 'important');
-    // 投稿欄ごと消えたボタンは戻す必要がないので、記録から外す
-    for (const button of hiddenButtons) {
-      if (!button.isConnected) hiddenButtons.delete(button);
-    }
-    hiddenButtons.add(orig);
   }
 
   // ---- ストアの状態を反映 ----
@@ -343,7 +342,7 @@
   }
 
   // 選択中の値がボタンのどれにも当たらない（Mastodon が公開範囲の値を足した等）ときは例外を投げる。
-  // 呼び出し側が stop し、今の公開範囲が画面から分からなくならないよう本家のボタンに戻す
+  // 呼び出し側が stop し、今の公開範囲が画面から分からなくならないよう本家のメニューに戻す
   function sync(wrap, composeState) {
     const states = groupStates(composeState);
     if (!hasKnownValues(states)) {
@@ -352,7 +351,7 @@
 
     const visGroup = wrap.querySelector('[data-tm-kind="vis"]');
     const qGroup = wrap.querySelector('[data-tm-kind="quote"]');
-    applyGroupState(visGroup, states.vis, '投稿後は公開範囲を変更できません');
+    applyGroupState(visGroup, states.vis, '公開範囲は投稿後に編集できません');
     applyGroupState(qGroup, states.quote, 'この公開範囲では他の人は引用できません');
   }
 
@@ -385,17 +384,13 @@
     }
   }
 
-  // Mastodon の更新で状態の形が変わった等で読めなくなったら、本家のボタンを戻して追加した UI を外し、監視と購読をやめる。
+  // Mastodon の更新で状態の形が変わった等で読めなくなったら、追加した UI を外して本家のメニューに戻し、監視と購読をやめる。
   // stop は購読者の catch から呼ばれるので、ここから例外を出すと dispatch の呼び出し元へ漏れる。
-  // 手順ごとに例外を捕まえ、1 つが失敗しても残りを続ける。本家の操作に直結する DOM の復元を最初に行う
+  // 手順ごとに例外を捕まえ、1 つが失敗しても残りを続ける。本家の操作に直結するボタン列の撤去（本家のメニューが戻る）を先に行う
   function stop(error) {
     if (stopped) return;
     stopped = true;
-    tryStep('警告の出力', () => console.warn('[tm-vis] 投稿欄の状態を読めないため停止し、本家のボタンに戻します', error));
-    for (const button of hiddenButtons) {
-      tryStep('本家のボタンの復元', () => button.style.removeProperty('display'));
-    }
-    hiddenButtons.clear();
+    tryStep('警告の出力', () => console.warn('[tm-vis] 投稿欄の状態を読めないため停止し、本家のメニューに戻します', error));
     tryStep('ボタン列の取得', () => {
       for (const wrap of document.querySelectorAll(`.${WRAP_CLASS}`)) {
         tryStep('ボタン列の撤去', () => wrap.remove());
@@ -442,7 +437,7 @@
 
   // ---- 投稿欄の出現を監視（デッキのカラム切り替え・返信モーダル等） ----
   function scan() {
-    document.querySelectorAll('form.compose-form').forEach(inject);
+    document.querySelectorAll(COMPOSE_FORM_SELECTOR).forEach(inject);
   }
 
   // MutationObserver の記録のうち、要素が追加されたものがあるか。投稿欄が新しく出た可能性があるのはこのときだけ

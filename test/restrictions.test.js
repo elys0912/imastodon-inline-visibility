@@ -23,7 +23,7 @@ test('制限が無ければ、どのボタンも選べ、選択中は状態の�
   assert.deepStrictEqual(disabledValues(states.quote, QUOTE), []);
 });
 
-test('フォロワーのみ・指定のみでは、引用は「自分のみ」で固定し、列ごと選べない', () => {
+test('フォロワー・DM では、引用は「自分のみ」で固定し、列ごと選べない', () => {
   for (const privacy of ['private', 'direct']) {
     const states = groupStates({ ...BASE, privacy, quotePolicy: 'public' });
 
@@ -43,11 +43,11 @@ test('編集中は、公開範囲を列ごと選べない', () => {
 test('非公開投稿の自己引用では、公開とひかえめを選べない', () => {
   const states = groupStates({ ...BASE, privacy: 'private', quotedId: '1', quotedVis: 'private' });
 
-  // direct は別の規則（引用中は「指定のみ」を選べない）による
+  // direct は別の規則（引用中は「DM」を選べない）による
   assert.deepStrictEqual(disabledValues(states.vis, VISIBILITY), ['public', 'unlisted', 'direct']);
 });
 
-test('引用中は「指定のみ」を選べない', () => {
+test('引用中は「DM」を選べない', () => {
   const states = groupStates({ ...BASE, quotedId: '1', quotedVis: 'public' });
 
   assert.deepStrictEqual(disabledValues(states.vis, VISIBILITY), ['direct']);
