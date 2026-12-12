@@ -1,0 +1,12 @@
+{
+  "addons": {
+    "imastodon-inline-visibility@elys0912.github.io": {
+      "updates": [
+        {
+          "version": "4.0.0",
+          "update_link": "https://github.com/elys0912/imastodon-inline-visibility/releases/download/v4.0.0/imastodon-inline-visibility-4.0.0.xpi"
+        }
+      ]
+    }
+  }
+}
