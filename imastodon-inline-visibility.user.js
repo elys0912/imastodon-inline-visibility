@@ -273,7 +273,7 @@
     if (!toolbar || toolbar.querySelector(`:scope > .${WRAP_CLASS}`)) return;
     // 本家のメニューが見つからない（Mastodon の画面の作りが変わった等）ときは、手を出さず本家のままにする
     if (!findVisibilityMenu(toolbar)) {
-      warnNoButtonOnce();
+      warnNoMenuOnce();
       return;
     }
     // 停止した後は stop が知らせ済みなので、store が見つからないときだけ知らせる
@@ -296,11 +296,11 @@
   }
 
   // 本家のメニューが見つからなかったことを、コンソールに知らせたか（知らせるのは 1 回だけ）
-  let warnedNoButton = false;
+  let warnedNoMenu = false;
 
-  function warnNoButtonOnce() {
-    if (warnedNoButton) return;
-    warnedNoButton = true;
+  function warnNoMenuOnce() {
+    if (warnedNoMenu) return;
+    warnedNoMenu = true;
     console.warn('[tm-vis] 本家の公開範囲メニューが見つからないため、ボタン列を出しません');
   }
 
